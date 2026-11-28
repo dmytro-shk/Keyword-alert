@@ -1928,6 +1928,7 @@ function loadDebugModeSetting() {
 
 function saveAlertStyleSetting() {
   const alertStyle = alertStyleSelect.value;
+  updateTtsControlsState();
   chrome.storage.local.set({ alertStyle }, () => {
     console.log('Alert style setting saved:', alertStyle);
   });
@@ -1937,6 +1938,7 @@ function loadAlertStyleSetting() {
   chrome.storage.local.get(['alertStyle'], (result) => {
     const alertStyle = result.alertStyle || 'custom';
     alertStyleSelect.value = alertStyle;
+    updateTtsControlsState();
     // Persist the default so content.js always finds it in storage
     if (!result.alertStyle) {
       chrome.storage.local.set({ alertStyle: 'custom' });
@@ -1996,7 +1998,7 @@ function populateTtsVoices() {
 }
 
 function updateTtsControlsState() {
-  const on = ttsEnabledCheckbox.checked;
+  const on = ttsEnabledCheckbox.checked || alertStyleSelect.value === 'voice';
   ttsVoiceSelect.disabled = !on;
   ttsRateSelect.disabled = !on;
 }

@@ -290,7 +290,10 @@ function getPopupTheme(name) {
 }
 
 // ===== READ ALERTS ALOUD (opt-in, uses the browser's built-in speechSynthesis) =====
-let pendingSpeech = null; // speech blocked by the browser, retried on next user interaction
+// Chrome refuses to speak on a page the user hasn't clicked or typed in yet.
+// Blocked readings wait here and are spoken on the user's next click or key press.
+let blockedSpeech = [];
+let speechHint = null; // small corner hint shown while voice-only alerts wait to be heard
 
 function getVoicesReady(timeoutMs = 1000) {
   return new Promise((resolve) => {
@@ -309,16 +312,66 @@ function getVoicesReady(timeoutMs = 1000) {
   });
 }
 
-function retryPendingSpeech() {
-  document.removeEventListener('pointerdown', retryPendingSpeech, true);
-  document.removeEventListener('keydown', retryPendingSpeech, true);
-  if (!pendingSpeech) return;
-  const { text, settings } = pendingSpeech;
-  pendingSpeech = null;
-  speakAlert(text, settings, true);
+// Text to read: every non-empty section, prefixed with its section name when one is set.
+function buildSpeechText(sections, message, sectionNames) {
+  const contents = resolveSectionContents(sections, message);
+  const names = sectionNames || [];
+  return contents
+    .map((content, i) => {
+      if (!content) return '';
+      const name = (names[i] || '').trim();
+      return name ? `${name}. ${content}` : content;
+    })
+    .filter(Boolean)
+    .join('.\n');
 }
 
-async function speakAlert(text, settings, isRetry = false) {
+function showSpeechHint() {
+  const count = blockedSpeech.filter(item => item.showHint).length;
+  if (!count) return;
+  const label = `🔊 ${count} keyword alert${count > 1 ? 's' : ''} waiting. Click anywhere on the page to hear ${count > 1 ? 'them' : 'it'}.`;
+  if (speechHint) {
+    speechHint.textContent = label;
+    return;
+  }
+  speechHint = document.createElement('div');
+  speechHint.textContent = label;
+  speechHint.style.cssText = `
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    max-width: 320px;
+    padding: 10px 14px;
+    background: #1f2937;
+    color: #fff;
+    border-radius: 10px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    z-index: 999999;
+    cursor: pointer;
+  `;
+  (document.body || document.documentElement).appendChild(speechHint);
+}
+
+function removeSpeechHint() {
+  if (speechHint && speechHint.parentNode) speechHint.parentNode.removeChild(speechHint);
+  speechHint = null;
+}
+
+function disarmBlockedSpeech() {
+  document.removeEventListener('pointerdown', playBlockedSpeech, true);
+  document.removeEventListener('keydown', playBlockedSpeech, true);
+}
+
+function playBlockedSpeech() {
+  disarmBlockedSpeech();
+  removeSpeechHint();
+  const queue = blockedSpeech;
+  blockedSpeech = [];
+  queue.forEach(item => speakAlert(item.text, item.settings, { isRetry: true }));
+}
+
+async function speakAlert(text, settings, options = {}) {
   if (!text || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
   try {
     const synth = window.speechSynthesis;
@@ -331,25 +384,25 @@ async function speakAlert(text, settings, isRetry = false) {
       if (voice) utterance.voice = voice;
     }
     utterance.onerror = (e) => {
-      // Chrome blocks speech on pages the user hasn't interacted with yet.
-      // In that case, speak as soon as the user clicks or presses a key.
-      if (e.error === 'not-allowed' && !isRetry) {
-        pendingSpeech = { text, settings };
-        document.addEventListener('pointerdown', retryPendingSpeech, true);
-        document.addEventListener('keydown', retryPendingSpeech, true);
-      }
+      if (e.error !== 'not-allowed' || options.isRetry) return;
+      blockedSpeech.push({ text, settings, showHint: !!options.showHint });
+      document.addEventListener('pointerdown', playBlockedSpeech, true);
+      document.addEventListener('keydown', playBlockedSpeech, true);
+      showSpeechHint();
     };
-    synth.speak(utterance);
+    synth.speak(utterance); // queued after anything already being read
   } catch (err) {
     console.log('Keyword Alert: could not read alert aloud', err);
   }
 }
 
-function stopSpeaking(text) {
-  if (pendingSpeech && pendingSpeech.text === text) {
-    pendingSpeech = null;
-    document.removeEventListener('pointerdown', retryPendingSpeech, true);
-    document.removeEventListener('keydown', retryPendingSpeech, true);
+// Stop reading (used when a popup is dismissed). Voice-only readings that are
+// still waiting for a click are kept so they aren't lost.
+function stopSpeaking() {
+  blockedSpeech = blockedSpeech.filter(item => item.showHint);
+  if (!blockedSpeech.length) {
+    disarmBlockedSpeech();
+    removeSpeechHint();
   }
   try {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
@@ -367,9 +420,14 @@ function showCustomAlert(message, alertId, debugInfo, sections) {
       const theme = getPopupTheme(result.popupTheme);
       const ttsEnabled = result.ttsEnabled === true; // off unless explicitly turned on
       const ttsSettings = { ttsVoice: result.ttsVoice || '', ttsRate: result.ttsRate || 1 };
+      const speechText = buildSpeechText(sections, message, sectionNames);
 
-      if (alertStyle === 'native') {
-        if (ttsEnabled) speakAlert(message, ttsSettings);
+      if (alertStyle === 'voice') {
+        // Voice only: no popup, the alert is read aloud in the background.
+        speakAlert(`Keyword alert. ${speechText}`, ttsSettings, { showHint: true });
+        resolve(null);
+      } else if (alertStyle === 'native') {
+        if (ttsEnabled) speakAlert(speechText, ttsSettings);
         window.alert(message);
         resolve(null);
       } else {
@@ -380,7 +438,7 @@ function showCustomAlert(message, alertId, debugInfo, sections) {
         onScreen.add(message);
         const modal = createAlertModal(message, alertId, debugInfo, resolve, sections, sectionNames, debugMode, showTriggerNames, theme, ttsEnabled);
         document.body.appendChild(modal);
-        if (ttsEnabled) speakAlert(message, ttsSettings);
+        if (ttsEnabled) speakAlert(speechText, ttsSettings);
       }
     });
   });
@@ -574,7 +632,7 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
   const dismissModal = () => {
     document.removeEventListener('keydown', onKeyDown);
     onScreen.delete(message);
-    if (ttsEnabled) stopSpeaking(message);
+    if (ttsEnabled) stopSpeaking();
     document.body.removeChild(overlay);
     resolve(null);
   };
@@ -589,7 +647,7 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
   const suppress1 = createSuppressButton('1 min', 1, alertId, overlay, resolve, () => {
     document.removeEventListener('keydown', onKeyDown);
     onScreen.delete(message);
-    if (ttsEnabled) stopSpeaking(message);
+    if (ttsEnabled) stopSpeaking();
   }, T);
 
   // Button order: Suppress → Copy All → OK
