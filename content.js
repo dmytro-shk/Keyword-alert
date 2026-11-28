@@ -289,9 +289,13 @@ function getPopupTheme(name) {
   return POPUP_THEMES[name] || POPUP_THEMES.classic;
 }
 
-// ===== READ ALERTS ALOUD (opt-in, uses the browser's built-in speechSynthesis) =====
-// Chrome refuses to speak on a page the user hasn't clicked or typed in yet.
-// Blocked readings wait here and are spoken on the user's next click or key press.
+// ===== READ ALERTS ALOUD (opt-in) =====
+// Speech goes through the extension's background worker (chrome.tts), which
+// works even on pages the user hasn't clicked yet. If that isn't available
+// (e.g. the extension was just updated and this page still runs the old
+// context), fall back to the page's speechSynthesis. Chrome blocks that on
+// pages the user hasn't clicked or typed in yet, so blocked readings wait
+// here and are spoken on the next click or key press.
 let blockedSpeech = [];
 let speechHint = null; // small corner hint shown while voice-only alerts wait to be heard
 
@@ -368,10 +372,21 @@ function playBlockedSpeech() {
   removeSpeechHint();
   const queue = blockedSpeech;
   blockedSpeech = [];
-  queue.forEach(item => speakAlert(item.text, item.settings, { isRetry: true }));
+  queue.forEach(item => speakInPage(item.text, item.settings, { isRetry: true }));
 }
 
-async function speakAlert(text, settings, options = {}) {
+function speakAlert(text, settings, options = {}) {
+  if (!text) return;
+  try {
+    chrome.runtime.sendMessage({ type: 'ka-speak', text, voice: settings.ttsVoice || '', rate: settings.ttsRate || 1 }, (resp) => {
+      if (chrome.runtime.lastError || !resp || !resp.ok) speakInPage(text, settings, options);
+    });
+  } catch (_) {
+    speakInPage(text, settings, options);
+  }
+}
+
+async function speakInPage(text, settings, options = {}) {
   if (!text || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
   try {
     const synth = window.speechSynthesis;
@@ -404,6 +419,9 @@ function stopSpeaking() {
     disarmBlockedSpeech();
     removeSpeechHint();
   }
+  try {
+    chrome.runtime.sendMessage({ type: 'ka-stop' }, () => void chrome.runtime.lastError);
+  } catch (_) { /* ignore */ }
   try {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   } catch (_) { /* ignore */ }

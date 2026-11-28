@@ -1979,9 +1979,21 @@ function normalizeTtsRate(rate) {
   return n >= 0.5 && n <= 2 ? n : 1;
 }
 
+function getTtsVoiceList(cb) {
+  if (chrome.tts && chrome.tts.getVoices) {
+    chrome.tts.getVoices(voices => cb((voices || []).filter(v => v.voiceName).map(v => ({ id: v.voiceName, label: v.lang ? `${v.voiceName} (${v.lang})` : v.voiceName }))));
+  } else if ('speechSynthesis' in window) {
+    cb(window.speechSynthesis.getVoices().map(v => ({ id: v.name, label: `${v.name} (${v.lang})` })));
+  } else {
+    cb([]);
+  }
+}
+
 function populateTtsVoices() {
-  if (!('speechSynthesis' in window)) return;
-  const voices = window.speechSynthesis.getVoices();
+  getTtsVoiceList(voices => fillTtsVoiceSelect(voices));
+}
+
+function fillTtsVoiceSelect(voices) {
   const current = ttsVoiceSelect.dataset.saved !== undefined ? ttsVoiceSelect.dataset.saved : ttsVoiceSelect.value;
   ttsVoiceSelect.innerHTML = '';
   const def = document.createElement('option');
@@ -1990,11 +2002,11 @@ function populateTtsVoices() {
   ttsVoiceSelect.appendChild(def);
   voices.forEach(v => {
     const opt = document.createElement('option');
-    opt.value = v.voiceURI;
-    opt.textContent = `${v.name} (${v.lang})`;
+    opt.value = v.id;
+    opt.textContent = v.label;
     ttsVoiceSelect.appendChild(opt);
   });
-  ttsVoiceSelect.value = voices.some(v => v.voiceURI === current) ? current : '';
+  ttsVoiceSelect.value = voices.some(v => v.id === current) ? current : '';
 }
 
 function updateTtsControlsState() {
@@ -2025,6 +2037,13 @@ function loadTtsSettings() {
 }
 
 function testTtsVoice() {
+  if (chrome.tts) {
+    chrome.tts.stop();
+    const options = { rate: normalizeTtsRate(ttsRateSelect.value) };
+    if (ttsVoiceSelect.value) options.voiceName = ttsVoiceSelect.value;
+    chrome.tts.speak('This is how your keyword alerts will sound.', options);
+    return;
+  }
   if (!('speechSynthesis' in window)) {
     alert('Your browser does not support reading text aloud.');
     return;
@@ -2033,7 +2052,7 @@ function testTtsVoice() {
   synth.cancel();
   const utterance = new SpeechSynthesisUtterance('This is how your keyword alerts will sound.');
   utterance.rate = normalizeTtsRate(ttsRateSelect.value);
-  const voice = synth.getVoices().find(v => v.voiceURI === ttsVoiceSelect.value);
+  const voice = synth.getVoices().find(v => v.name === ttsVoiceSelect.value);
   if (voice) utterance.voice = voice;
   synth.speak(utterance);
 }
