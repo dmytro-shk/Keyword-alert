@@ -1077,11 +1077,12 @@
         <div class="setting-row">
           <div class="setting-label">
             <div class="setting-name">Alert Style</div>
-            <div class="setting-description">Native: browser alert dialog. Custom: styled modal with Copy and Suppress buttons.</div>
+            <div class="setting-description">Native: browser alert dialog. Custom: styled modal with Copy and Suppress buttons. Voice only: no popup, the alert is read aloud in the background.</div>
           </div>
           <select id="alert-style-select" class="setting-control">
             <option value="custom">Custom (with suppress)</option>
             <option value="native">Native (browser alert)</option>
+            <option value="voice">Voice only (no popup)</option>
           </select>
         </div>
         <div class="setting-row">
@@ -1095,6 +1096,47 @@
             <option value="secondary">Only Secondary</option>
             <option value="both">Both</option>
           </select>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">
+            <div class="setting-name">Popup Style</div>
+            <div class="setting-description">Classic: the original look. Modern: softer colors, rounded corners and a fade-in. Applies to the Custom alert style.</div>
+          </div>
+          <select id="popup-theme-select" class="setting-control">
+            <option value="classic">Classic</option>
+            <option value="modern">Modern</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-title">Read Alerts Aloud</div>
+        <div class="setting-row">
+          <div class="setting-label">
+            <div class="setting-name">Read Alerts Aloud</div>
+            <div class="setting-description">Also speak the alert when the popup appears, using your browser's built-in voice. Voice and Speed below also apply to the Voice only alert style.</div>
+          </div>
+          <input type="checkbox" id="tts-enabled-checkbox" class="setting-toggle">
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">
+            <div class="setting-name">Voice</div>
+          </div>
+          <select id="tts-voice-select" class="setting-control" style="max-width: 180px;">
+            <option value="">Browser default</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">
+            <div class="setting-name">Speed</div>
+          </div>
+          <select id="tts-rate-select" class="setting-control">
+            <option value="0.75">Slow</option>
+            <option value="1">Normal</option>
+            <option value="1.25">Fast</option>
+            <option value="1.5">Faster</option>
+          </select>
+          <button id="tts-test-btn" class="btn btn-secondary" type="button" style="padding: 5px 10px; font-size: 12px;">🔊 Test</button>
         </div>
       </div>
 

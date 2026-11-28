@@ -75,6 +75,11 @@ const alertModal = document.getElementById('alert-modal');
 const debugModeCheckbox = document.getElementById('debug-mode-checkbox');
 const alertStyleSelect = document.getElementById('alert-style-select');
 const showTriggerNamesSelect = document.getElementById('show-trigger-names-select');
+const popupThemeSelect = document.getElementById('popup-theme-select');
+const ttsEnabledCheckbox = document.getElementById('tts-enabled-checkbox');
+const ttsVoiceSelect = document.getElementById('tts-voice-select');
+const ttsRateSelect = document.getElementById('tts-rate-select');
+const ttsTestBtn = document.getElementById('tts-test-btn');
 
 // Initialize app
 function init() {
@@ -237,6 +242,21 @@ function setupEventHandlers() {
   // Show trigger names functionality
   showTriggerNamesSelect.addEventListener('change', saveShowTriggerNamesSetting);
   loadShowTriggerNamesSetting();
+
+  // Popup style (theme) — defaults to Classic
+  popupThemeSelect.addEventListener('change', savePopupThemeSetting);
+  loadPopupThemeSetting();
+
+  // Read alerts aloud — off by default
+  ttsEnabledCheckbox.addEventListener('change', saveTtsSettings);
+  ttsVoiceSelect.addEventListener('change', saveTtsSettings);
+  ttsRateSelect.addEventListener('change', saveTtsSettings);
+  ttsTestBtn.addEventListener('click', testTtsVoice);
+  populateTtsVoices();
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.addEventListener('voiceschanged', populateTtsVoices);
+  }
+  loadTtsSettings();
 
   // Global section names — auto-save on change
   [globalSectionName1, globalSectionName2, globalSectionName3].forEach(el => {
@@ -1325,7 +1345,7 @@ function deleteAlert(alertId) {
 // ===== IMPORT/EXPORT FUNCTIONS =====
 
 function exportData() {
-  chrome.storage.local.get(['mainTriggers', 'secondaryTriggers', 'alerts', 'sectionNames', 'alertStyle', 'showTriggerNames', 'debugMode'], res => {
+  chrome.storage.local.get(['mainTriggers', 'secondaryTriggers', 'alerts', 'sectionNames', 'alertStyle', 'showTriggerNames', 'debugMode', 'popupTheme', 'ttsEnabled', 'ttsVoice', 'ttsRate'], res => {
     const mainTriggers = res.mainTriggers || [];
     const secondaryTriggers = res.secondaryTriggers || [];
     const alerts = res.alerts || [];
@@ -1349,7 +1369,11 @@ function exportData() {
         sectionNames:      res.sectionNames      || [],
         alertStyle:        res.alertStyle        || 'custom',
         showTriggerNames:  res.showTriggerNames  || 'none',
-        debugMode:         res.debugMode         || false
+        debugMode:         res.debugMode         || false,
+        popupTheme:        res.popupTheme        || 'classic',
+        ttsEnabled:        res.ttsEnabled        === true,
+        ttsVoice:          res.ttsVoice          || '',
+        ttsRate:           res.ttsRate           || 1
       },
       data: {
         mainTriggers: mainTriggers,
@@ -1461,12 +1485,18 @@ function applyImportedSettings(settings) {
   if (settings.alertStyle       !== undefined) toSet.alertStyle       = settings.alertStyle;
   if (settings.showTriggerNames !== undefined) toSet.showTriggerNames = settings.showTriggerNames;
   if (settings.debugMode        !== undefined) toSet.debugMode        = settings.debugMode;
+  if (settings.popupTheme       !== undefined) toSet.popupTheme       = POPUP_THEMES.includes(settings.popupTheme) ? settings.popupTheme : 'classic';
+  if (settings.ttsEnabled       !== undefined) toSet.ttsEnabled       = settings.ttsEnabled === true;
+  if (settings.ttsVoice         !== undefined) toSet.ttsVoice         = typeof settings.ttsVoice === 'string' ? settings.ttsVoice : '';
+  if (settings.ttsRate          !== undefined) toSet.ttsRate          = normalizeTtsRate(settings.ttsRate);
   if (Object.keys(toSet).length === 0) return;
   chrome.storage.local.set(toSet, () => {
     loadSectionNames();
     loadAlertStyleSetting();
     loadShowTriggerNamesSetting();
     loadDebugModeSetting();
+    loadPopupThemeSetting();
+    loadTtsSettings();
   });
 }
 
@@ -1477,6 +1507,8 @@ function settingsSummary(settings) {
   if (settings.alertStyle)       parts.push(`alert style: ${settings.alertStyle}`);
   if (settings.showTriggerNames) parts.push(`show trigger names: ${settings.showTriggerNames}`);
   if (settings.debugMode)        parts.push(`debug mode: on`);
+  if (settings.popupTheme && settings.popupTheme !== 'classic') parts.push(`popup style: ${settings.popupTheme}`);
+  if (settings.ttsEnabled === true) parts.push(`read alerts aloud: on`);
   return parts.length ? '\nSettings: ' + parts.join(', ') : '';
 }
 
@@ -1896,6 +1928,7 @@ function loadDebugModeSetting() {
 
 function saveAlertStyleSetting() {
   const alertStyle = alertStyleSelect.value;
+  updateTtsControlsState();
   chrome.storage.local.set({ alertStyle }, () => {
     console.log('Alert style setting saved:', alertStyle);
   });
@@ -1905,6 +1938,7 @@ function loadAlertStyleSetting() {
   chrome.storage.local.get(['alertStyle'], (result) => {
     const alertStyle = result.alertStyle || 'custom';
     alertStyleSelect.value = alertStyle;
+    updateTtsControlsState();
     // Persist the default so content.js always finds it in storage
     if (!result.alertStyle) {
       chrome.storage.local.set({ alertStyle: 'custom' });
@@ -1920,6 +1954,107 @@ function loadShowTriggerNamesSetting() {
   chrome.storage.local.get(['showTriggerNames'], (result) => {
     showTriggerNamesSelect.value = result.showTriggerNames || 'none';
   });
+}
+
+// ===== POPUP STYLE (THEME) =====
+
+const POPUP_THEMES = ['classic', 'modern'];
+
+function savePopupThemeSetting() {
+  chrome.storage.local.set({ popupTheme: popupThemeSelect.value });
+}
+
+function loadPopupThemeSetting() {
+  chrome.storage.local.get(['popupTheme'], (result) => {
+    popupThemeSelect.value = POPUP_THEMES.includes(result.popupTheme) ? result.popupTheme : 'classic';
+  });
+}
+
+// ===== READ ALERTS ALOUD =====
+
+const TTS_RATES = ['0.75', '1', '1.25', '1.5'];
+
+function normalizeTtsRate(rate) {
+  const n = Number(rate);
+  return n >= 0.5 && n <= 2 ? n : 1;
+}
+
+function getTtsVoiceList(cb) {
+  if (chrome.tts && chrome.tts.getVoices) {
+    chrome.tts.getVoices(voices => cb((voices || []).filter(v => v.voiceName).map(v => ({ id: v.voiceName, label: v.lang ? `${v.voiceName} (${v.lang})` : v.voiceName }))));
+  } else if ('speechSynthesis' in window) {
+    cb(window.speechSynthesis.getVoices().map(v => ({ id: v.name, label: `${v.name} (${v.lang})` })));
+  } else {
+    cb([]);
+  }
+}
+
+function populateTtsVoices() {
+  getTtsVoiceList(voices => fillTtsVoiceSelect(voices));
+}
+
+function fillTtsVoiceSelect(voices) {
+  const current = ttsVoiceSelect.dataset.saved !== undefined ? ttsVoiceSelect.dataset.saved : ttsVoiceSelect.value;
+  ttsVoiceSelect.innerHTML = '';
+  const def = document.createElement('option');
+  def.value = '';
+  def.textContent = 'Browser default';
+  ttsVoiceSelect.appendChild(def);
+  voices.forEach(v => {
+    const opt = document.createElement('option');
+    opt.value = v.id;
+    opt.textContent = v.label;
+    ttsVoiceSelect.appendChild(opt);
+  });
+  ttsVoiceSelect.value = voices.some(v => v.id === current) ? current : '';
+}
+
+function updateTtsControlsState() {
+  const on = ttsEnabledCheckbox.checked || alertStyleSelect.value === 'voice';
+  ttsVoiceSelect.disabled = !on;
+  ttsRateSelect.disabled = !on;
+}
+
+function saveTtsSettings() {
+  ttsVoiceSelect.dataset.saved = ttsVoiceSelect.value;
+  chrome.storage.local.set({
+    ttsEnabled: ttsEnabledCheckbox.checked,
+    ttsVoice: ttsVoiceSelect.value,
+    ttsRate: normalizeTtsRate(ttsRateSelect.value)
+  });
+  updateTtsControlsState();
+}
+
+function loadTtsSettings() {
+  chrome.storage.local.get(['ttsEnabled', 'ttsVoice', 'ttsRate'], (result) => {
+    ttsEnabledCheckbox.checked = result.ttsEnabled === true;
+    ttsVoiceSelect.dataset.saved = result.ttsVoice || '';
+    populateTtsVoices();
+    const rate = String(normalizeTtsRate(result.ttsRate));
+    ttsRateSelect.value = TTS_RATES.includes(rate) ? rate : '1';
+    updateTtsControlsState();
+  });
+}
+
+function testTtsVoice() {
+  if (chrome.tts) {
+    chrome.tts.stop();
+    const options = { rate: normalizeTtsRate(ttsRateSelect.value) };
+    if (ttsVoiceSelect.value) options.voiceName = ttsVoiceSelect.value;
+    chrome.tts.speak('This is how your keyword alerts will sound.', options);
+    return;
+  }
+  if (!('speechSynthesis' in window)) {
+    alert('Your browser does not support reading text aloud.');
+    return;
+  }
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  const utterance = new SpeechSynthesisUtterance('This is how your keyword alerts will sound.');
+  utterance.rate = normalizeTtsRate(ttsRateSelect.value);
+  const voice = synth.getVoices().find(v => v.name === ttsVoiceSelect.value);
+  if (voice) utterance.voice = voice;
+  synth.speak(utterance);
 }
 
 // ===== PRODUCT TOUR =====
