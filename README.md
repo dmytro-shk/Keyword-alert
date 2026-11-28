@@ -23,6 +23,8 @@ Now, whenever you're creating a ticket for ABC Company, you'll automatically get
 - **Team Collaboration**: Share alert configurations between team members
 - **Search Everything**: Find alerts by customer name, keywords, or requirements
 - **Expandable Interface**: Compact view for daily use, expanded view for setup
+- **Read Alerts Aloud** (optional, off by default): Hear alerts spoken with your browser's built-in voice, with voice and speed choices
+- **Popup Style** (optional): Keep the Classic look or switch to the Modern theme with softer colors, rounded corners and a fade-in
 
 ## Quick Setup
 

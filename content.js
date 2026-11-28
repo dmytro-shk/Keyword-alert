@@ -225,16 +225,151 @@ function buildAlertTitle(debugInfo, showTriggerNames) {
   return forPart ? `${base} for: ${forPart}` : base;
 }
 
+// ===== POPUP THEMES =====
+// 'classic' holds exactly the values the popup has always used, so users who
+// never touch the "Popup Style" setting see no visual change.
+const POPUP_THEMES = {
+  classic: {
+    overlayBg: 'rgba(0, 0, 0, 0.7)',
+    overlayExtra: '',
+    overlayAnimation: '',
+    modalBg: 'white',
+    modalPadding: '24px',
+    modalRadius: '12px',
+    modalMaxWidth: '500px',
+    modalShadow: '0 10px 40px rgba(0, 0, 0, 0.3)',
+    modalBorder: 'none',
+    modalAnimation: 'slideIn 0.3s ease-out',
+    titleColor: '#1a1a1a',
+    titleSize: '18px',
+    sectionBorder: '1px solid #e0e0e0',
+    sectionRadius: '8px',
+    sectionBg: '#f8f9fa',
+    sectionNameColor: '#666',
+    sectionContentColor: '#333',
+    copyBg: '#f0f0f0', copyHover: '#e0e0e0', copyColor: '#000',
+    copyBorder: '#ccc', copyRadius: '4px',
+    copiedBg: '#d4edda', copiedBorder: '#b8dfc4',
+    btnRadius: '6px',
+    okBg: '#007bff', okHover: '#0056b3',
+    copyAllBg: '#28a745', copyAllHover: '#1e7e34',
+    suppressBg: '#6c757d', suppressHover: '#5a6268',
+    debugBorder: '#e0d7f0', debugBg: '#f8f0ff', debugColor: '#666'
+  },
+  modern: {
+    overlayBg: 'rgba(15, 23, 42, 0.45)',
+    overlayExtra: 'backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);',
+    overlayAnimation: 'kaFadeIn 0.25s ease-out',
+    modalBg: '#ffffff',
+    modalPadding: '28px',
+    modalRadius: '20px',
+    modalMaxWidth: '520px',
+    modalShadow: '0 24px 60px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.06)',
+    modalBorder: '1px solid rgba(15, 23, 42, 0.06)',
+    modalAnimation: 'kaPopIn 0.3s cubic-bezier(0.2, 0.8, 0.2, 1)',
+    titleColor: '#0f172a',
+    titleSize: '19px',
+    sectionBorder: '1px solid #e2e8f0',
+    sectionRadius: '14px',
+    sectionBg: '#f8fafc',
+    sectionNameColor: '#64748b',
+    sectionContentColor: '#1e293b',
+    copyBg: '#ffffff', copyHover: '#eef2ff', copyColor: '#4338ca',
+    copyBorder: '#c7d2fe', copyRadius: '999px',
+    copiedBg: '#dcfce7', copiedBorder: '#86efac',
+    btnRadius: '12px',
+    okBg: '#4f46e5', okHover: '#4338ca',
+    copyAllBg: '#10b981', copyAllHover: '#059669',
+    suppressBg: '#94a3b8', suppressHover: '#64748b',
+    debugBorder: '#e9d5ff', debugBg: '#faf5ff', debugColor: '#64748b'
+  }
+};
+
+function getPopupTheme(name) {
+  return POPUP_THEMES[name] || POPUP_THEMES.classic;
+}
+
+// ===== READ ALERTS ALOUD (opt-in, uses the browser's built-in speechSynthesis) =====
+let pendingSpeech = null; // speech blocked by the browser, retried on next user interaction
+
+function getVoicesReady(timeoutMs = 1000) {
+  return new Promise((resolve) => {
+    const synth = window.speechSynthesis;
+    const voices = synth.getVoices();
+    if (voices.length) return resolve(voices);
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      synth.removeEventListener('voiceschanged', finish);
+      resolve(synth.getVoices());
+    };
+    synth.addEventListener('voiceschanged', finish);
+    setTimeout(finish, timeoutMs);
+  });
+}
+
+function retryPendingSpeech() {
+  document.removeEventListener('pointerdown', retryPendingSpeech, true);
+  document.removeEventListener('keydown', retryPendingSpeech, true);
+  if (!pendingSpeech) return;
+  const { text, settings } = pendingSpeech;
+  pendingSpeech = null;
+  speakAlert(text, settings, true);
+}
+
+async function speakAlert(text, settings, isRetry = false) {
+  if (!text || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+  try {
+    const synth = window.speechSynthesis;
+    const utterance = new SpeechSynthesisUtterance(text);
+    const rate = Number(settings.ttsRate);
+    utterance.rate = rate >= 0.5 && rate <= 2 ? rate : 1;
+    if (settings.ttsVoice) {
+      const voices = await getVoicesReady();
+      const voice = voices.find(v => v.voiceURI === settings.ttsVoice) || voices.find(v => v.name === settings.ttsVoice);
+      if (voice) utterance.voice = voice;
+    }
+    utterance.onerror = (e) => {
+      // Chrome blocks speech on pages the user hasn't interacted with yet.
+      // In that case, speak as soon as the user clicks or presses a key.
+      if (e.error === 'not-allowed' && !isRetry) {
+        pendingSpeech = { text, settings };
+        document.addEventListener('pointerdown', retryPendingSpeech, true);
+        document.addEventListener('keydown', retryPendingSpeech, true);
+      }
+    };
+    synth.speak(utterance);
+  } catch (err) {
+    console.log('Keyword Alert: could not read alert aloud', err);
+  }
+}
+
+function stopSpeaking(text) {
+  if (pendingSpeech && pendingSpeech.text === text) {
+    pendingSpeech = null;
+    document.removeEventListener('pointerdown', retryPendingSpeech, true);
+    document.removeEventListener('keydown', retryPendingSpeech, true);
+  }
+  try {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  } catch (_) { /* ignore */ }
+}
+
 // Function to show custom alert dialog
 function showCustomAlert(message, alertId, debugInfo, sections) {
   return new Promise((resolve) => {
-    chrome.storage.local.get(['alertStyle', 'sectionNames', 'debugMode', 'showTriggerNames'], (result) => {
+    chrome.storage.local.get(['alertStyle', 'sectionNames', 'debugMode', 'showTriggerNames', 'popupTheme', 'ttsEnabled', 'ttsVoice', 'ttsRate'], (result) => {
       const alertStyle = result.alertStyle || 'custom';
       const sectionNames = result.sectionNames || [];
       const debugMode = result.debugMode || false;
       const showTriggerNames = result.showTriggerNames || 'none';
+      const theme = getPopupTheme(result.popupTheme);
+      const ttsEnabled = result.ttsEnabled === true; // off unless explicitly turned on
+      const ttsSettings = { ttsVoice: result.ttsVoice || '', ttsRate: result.ttsRate || 1 };
 
       if (alertStyle === 'native') {
+        if (ttsEnabled) speakAlert(message, ttsSettings);
         window.alert(message);
         resolve(null);
       } else {
@@ -243,15 +378,17 @@ function showCustomAlert(message, alertId, debugInfo, sections) {
           return;
         }
         onScreen.add(message);
-        const modal = createAlertModal(message, alertId, debugInfo, resolve, sections, sectionNames, debugMode, showTriggerNames);
+        const modal = createAlertModal(message, alertId, debugInfo, resolve, sections, sectionNames, debugMode, showTriggerNames, theme, ttsEnabled);
         document.body.appendChild(modal);
+        if (ttsEnabled) speakAlert(message, ttsSettings);
       }
     });
   });
 }
 
 // Function to create custom alert modal
-function createAlertModal(message, alertId, debugInfo, resolve, sections, sectionNames, debugMode, showTriggerNames) {
+function createAlertModal(message, alertId, debugInfo, resolve, sections, sectionNames, debugMode, showTriggerNames, theme, ttsEnabled) {
+  const T = theme || POPUP_THEMES.classic;
   const overlay = document.createElement('div');
   overlay.style.cssText = `
     position: fixed;
@@ -259,23 +396,26 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
     left: 0;
     width: 100%;
     height: 100%;
-    background: rgba(0, 0, 0, 0.7);
+    background: ${T.overlayBg};
     z-index: 999999;
     display: flex;
     align-items: center;
     justify-content: center;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    ${T.overlayExtra}
+    ${T.overlayAnimation ? `animation: ${T.overlayAnimation};` : ''}
   `;
 
   const modal = document.createElement('div');
   modal.style.cssText = `
-    background: white;
-    padding: 24px;
-    border-radius: 12px;
-    max-width: 500px;
+    background: ${T.modalBg};
+    padding: ${T.modalPadding};
+    border-radius: ${T.modalRadius};
+    max-width: ${T.modalMaxWidth};
     width: 90%;
-    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
-    animation: slideIn 0.3s ease-out;
+    box-shadow: ${T.modalShadow};
+    animation: ${T.modalAnimation};
+    ${T.modalBorder !== 'none' ? `border: ${T.modalBorder};` : ''}
   `;
 
   const style = document.createElement('style');
@@ -284,15 +424,23 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
       from { transform: translateY(-20px); opacity: 0; }
       to { transform: translateY(0); opacity: 1; }
     }
+    @keyframes kaFadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes kaPopIn {
+      from { transform: translateY(8px) scale(0.98); opacity: 0; }
+      to { transform: translateY(0) scale(1); opacity: 1; }
+    }
   `;
   document.head.appendChild(style);
 
   const title = document.createElement('div');
   title.style.cssText = `
-    font-size: 18px;
+    font-size: ${T.titleSize};
     font-weight: 600;
     margin-bottom: 12px;
-    color: #1a1a1a;
+    color: ${T.titleColor};
   `;
   title.textContent = buildAlertTitle(debugInfo, showTriggerNames);
 
@@ -312,18 +460,18 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
 
     const sectionDiv = document.createElement('div');
     sectionDiv.style.cssText = `
-      border: 1px solid #e0e0e0;
-      border-radius: 8px;
+      border: ${T.sectionBorder};
+      border-radius: ${T.sectionRadius};
       padding: 10px 12px;
       margin-bottom: 8px;
-      background: #f8f9fa;
+      background: ${T.sectionBg};
     `;
 
     const nameEl = document.createElement('div');
     nameEl.style.cssText = `
       font-size: 11px;
       font-weight: 600;
-      color: #666;
+      color: ${T.sectionNameColor};
       text-transform: uppercase;
       letter-spacing: 0.5px;
       margin-bottom: 6px;
@@ -338,7 +486,7 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
     contentEl.style.cssText = `
       flex: 1;
       font-size: 13px;
-      color: #333;
+      color: ${T.sectionContentColor};
       line-height: 1.5;
       white-space: pre-wrap;
       word-break: break-word;
@@ -350,26 +498,26 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
     copyBtn.textContent = '📋 Copy';
     copyBtn.style.cssText = `
       padding: 4px 10px;
-      background: #f0f0f0;
-      color: #000;
-      border: 1px solid #ccc;
-      border-radius: 4px;
+      background: ${T.copyBg};
+      color: ${T.copyColor};
+      border: 1px solid ${T.copyBorder};
+      border-radius: ${T.copyRadius};
       font-size: 12px;
       cursor: pointer;
       white-space: nowrap;
       flex-shrink: 0;
     `;
-    copyBtn.onmouseover = () => copyBtn.style.background = '#e0e0e0';
-    copyBtn.onmouseout = () => copyBtn.style.background = '#f0f0f0';
+    copyBtn.onmouseover = () => copyBtn.style.background = T.copyHover;
+    copyBtn.onmouseout = () => copyBtn.style.background = T.copyBg;
     copyBtn.onclick = () => {
       navigator.clipboard.writeText(content).then(() => {
         copyBtn.textContent = '✓ Copied!';
-        copyBtn.style.background = '#d4edda';
-        copyBtn.style.borderColor = '#b8dfc4';
+        copyBtn.style.background = T.copiedBg;
+        copyBtn.style.borderColor = T.copiedBorder;
         setTimeout(() => {
           copyBtn.textContent = '📋 Copy';
-          copyBtn.style.background = '#f0f0f0';
-          copyBtn.style.borderColor = '#ccc';
+          copyBtn.style.background = T.copyBg;
+          copyBtn.style.borderColor = T.copyBorder;
         }, 1500);
       });
     };
@@ -383,11 +531,11 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
   if (debugMode && debugInfo && debugInfo.length > 0) {
     const debugDetails = document.createElement('details');
     debugDetails.style.cssText = `
-      font-size: 11px; color: #666;
-      border: 1px solid #e0d7f0;
+      font-size: 11px; color: ${T.debugColor};
+      border: 1px solid ${T.debugBorder};
       border-radius: 6px;
       padding: 6px 8px;
-      background: #f8f0ff;
+      background: ${T.debugBg};
       margin-bottom: 12px;
     `;
     const summary = document.createElement('summary');
@@ -412,20 +560,21 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
   closeBtn.style.cssText = `
     flex: 1;
     padding: 10px 16px;
-    background: #007bff;
+    background: ${T.okBg};
     color: white;
     border: none;
-    border-radius: 6px;
+    border-radius: ${T.btnRadius};
     font-size: 14px;
     font-weight: 500;
     cursor: pointer;
   `;
-  closeBtn.onmouseover = () => closeBtn.style.background = '#0056b3';
-  closeBtn.onmouseout = () => closeBtn.style.background = '#007bff';
+  closeBtn.onmouseover = () => closeBtn.style.background = T.okHover;
+  closeBtn.onmouseout = () => closeBtn.style.background = T.okBg;
 
   const dismissModal = () => {
     document.removeEventListener('keydown', onKeyDown);
     onScreen.delete(message);
+    if (ttsEnabled) stopSpeaking(message);
     document.body.removeChild(overlay);
     resolve(null);
   };
@@ -440,7 +589,8 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
   const suppress1 = createSuppressButton('1 min', 1, alertId, overlay, resolve, () => {
     document.removeEventListener('keydown', onKeyDown);
     onScreen.delete(message);
-  });
+    if (ttsEnabled) stopSpeaking(message);
+  }, T);
 
   // Button order: Suppress → Copy All → OK
   buttonContainer.appendChild(suppress1);
@@ -450,23 +600,23 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
     copyAllBtn.textContent = '📋 Copy All';
     copyAllBtn.style.cssText = `
       padding: 10px 16px;
-      background: #28a745;
+      background: ${T.copyAllBg};
       color: white;
       border: none;
-      border-radius: 6px;
+      border-radius: ${T.btnRadius};
       font-size: 14px;
       font-weight: 500;
       cursor: pointer;
     `;
-    copyAllBtn.onmouseover = () => copyAllBtn.style.background = '#1e7e34';
-    copyAllBtn.onmouseout = () => copyAllBtn.style.background = '#28a745';
+    copyAllBtn.onmouseover = () => copyAllBtn.style.background = T.copyAllHover;
+    copyAllBtn.onmouseout = () => copyAllBtn.style.background = T.copyAllBg;
     copyAllBtn.onclick = () => {
       navigator.clipboard.writeText(copyAllLines.join('\n\n')).then(() => {
         copyAllBtn.textContent = '✓ All Copied!';
-        copyAllBtn.style.background = '#1e7e34';
+        copyAllBtn.style.background = T.copyAllHover;
         setTimeout(() => {
           copyAllBtn.textContent = '📋 Copy All';
-          copyAllBtn.style.background = '#28a745';
+          copyAllBtn.style.background = T.copyAllBg;
         }, 1500);
       });
     };
@@ -483,22 +633,23 @@ function createAlertModal(message, alertId, debugInfo, resolve, sections, sectio
   return overlay;
 }
 
-function createSuppressButton(label, minutes, alertId, overlay, resolve, onCleanup) {
+function createSuppressButton(label, minutes, alertId, overlay, resolve, onCleanup, theme) {
+  const T = theme || POPUP_THEMES.classic;
   const btn = document.createElement('button');
   btn.textContent = `Suppress for ${label}`;
   btn.style.cssText = `
     padding: 10px 16px;
-    background: #6c757d;
+    background: ${T.suppressBg};
     color: white;
     border: none;
-    border-radius: 6px;
+    border-radius: ${T.btnRadius};
     font-size: 14px;
     font-weight: 500;
     cursor: pointer;
     transition: background 0.2s;
   `;
-  btn.onmouseover = () => btn.style.background = '#5a6268';
-  btn.onmouseout = () => btn.style.background = '#6c757d';
+  btn.onmouseover = () => btn.style.background = T.suppressHover;
+  btn.onmouseout = () => btn.style.background = T.suppressBg;
   btn.onclick = () => {
     const expiryTime = Date.now() + (minutes * 60 * 1000);
     suppressedAlerts.set(alertId, expiryTime);
